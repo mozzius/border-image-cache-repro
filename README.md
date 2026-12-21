@@ -84,3 +84,35 @@ Borders are pixel-identical with and without the patch (`screenshots/stock.png`,
 `screenshots/patched.png`; the only differing pixels are the status bar clock).
 A simulator runs on the Mac's CPU, so expect several times these numbers on a
 phone.
+
+## New views run `invalidateLayer` twice (iOS 26+)
+
+The doubled draw count on first mount is the whole of `invalidateLayer`
+running twice for every newly created view. Fabric's `Insert` mutation runs
+`finalizeUpdates:` (→ `invalidateLayer`) before the view is added to its
+parent. When the view first joins the window, its private `UITraitVibrancy`
+trait goes from `0` to `-1`, with every public trait unchanged. That trait is in
+`UITraitCollection.systemTraitsAffectingColorAppearance`, so
+`hasDifferentColorAppearanceComparedToTraitCollection:` returns `YES` and
+`traitCollectionDidChange:` runs `invalidateLayer` again. Recycled views were
+attached before, so they only run it once. On iOS 18.5, new views get no trait
+callback at all.
+
+`ReproducerApp/patches-logging/react-native+0.89.1.patch` adds a log of
+`invalidateLayer` calls by caller, and the traits that changed:
+
+```sh
+cd ReproducerApp
+npx patch-package --patch-dir patches-logging            # apply
+# Release build as above, then:
+xcrun simctl launch --console $UDID <bundle id> -autoMount 3 | grep '\[repro\]'
+npx patch-package --patch-dir patches-logging --reverse  # remove
+```
+
+iPhone 17 Pro simulator, iOS 27.3:
+
+```
+[repro] invalidateLayer: 722 from finalizeUpdates, 722 from traitCollectionDidChange; changed traits: (UITraitVibrancy [722])
+[repro] invalidateLayer: 722 from finalizeUpdates, 0 from traitCollectionDidChange; changed traits: ()
+[repro] invalidateLayer: 722 from finalizeUpdates, 0 from traitCollectionDidChange; changed traits: ()
+```

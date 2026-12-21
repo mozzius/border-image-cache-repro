@@ -1,0 +1,59 @@
+diff --git a/node_modules/react-native/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm b/node_modules/react-native/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
+index ce85971..94d5149 100644
+--- a/node_modules/react-native/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
++++ b/node_modules/react-native/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
+@@ -201,11 +201,45 @@ - (void)setBackgroundColor:(UIColor *)backgroundColor
+   _backgroundColor = backgroundColor;
+ }
+ 
++// Repro logging: counts invalidateLayer calls by caller and prints a summary after each burst.
++static NSInteger RCTReproFromFinalizeUpdates = 0;
++static NSInteger RCTReproFromTraitChange = 0;
++static NSCountedSet<NSString *> *RCTReproChangedTraits;
++static void RCTReproScheduleSummary(void)
++{
++  static BOOL scheduled = NO;
++  if (scheduled) {
++    return;
++  }
++  scheduled = YES;
++  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++    scheduled = NO;
++    NSLog(
++        @"[repro] invalidateLayer: %ld from finalizeUpdates, %ld from traitCollectionDidChange; changed traits: %@",
++        (long)RCTReproFromFinalizeUpdates,
++        (long)RCTReproFromTraitChange,
++        RCTReproChangedTraits);
++    RCTReproFromFinalizeUpdates = 0;
++    RCTReproFromTraitChange = 0;
++    [RCTReproChangedTraits removeAllObjects];
++  });
++}
++
+ - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection
+ {
+   [super traitCollectionDidChange:previousTraitCollection];
+ 
+   if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
++    if (@available(iOS 17.0, *)) {
++      if (!RCTReproChangedTraits) {
++        RCTReproChangedTraits = [NSCountedSet new];
++      }
++      for (id trait in [self.traitCollection changedTraitsFromTraitCollection:previousTraitCollection]) {
++        [RCTReproChangedTraits addObject:NSStringFromClass(trait)];
++      }
++    }
++    RCTReproFromTraitChange++;
++    RCTReproScheduleSummary();
+     [self invalidateLayer];
+   }
+ }
+@@ -850,6 +884,8 @@ - (void)finalizeUpdates:(RNComponentViewUpdateMask)updateMask
+   }
+ 
+   _needsInvalidateLayer = NO;
++  RCTReproFromFinalizeUpdates++;
++  RCTReproScheduleSummary();
+   [self invalidateLayer];
+ }
+ 
